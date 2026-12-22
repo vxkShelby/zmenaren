@@ -976,12 +976,28 @@
   const REGULAR_HOURS = { openMin: 9 * 60 + 30, closeMin: 19 * 60 };
   const CLOSING_SOON_MIN = 30; // posledných X minút pred zatvorením = "čoskoro zatvárame"
 
-  // Dni, kedy má OC Laugaricio zatvorené — NIE každý štátny sviatok platí,
-  // dopĺňať len tie, kedy je centrum reálne zatvorené (potvrdiť s vedením OC).
+  // Dni so SKRÁTENÝMI (nie úplne zatvorenými) hodinami OC Laugaricio —
+  // zmenáreň preberá hodiny OC: v tieto dni je otvorená od openMin do
+  // closeMin PRIESEČNÍKU s vlastnými REGULAR_HOURS (t.j. nikdy neotvorí
+  // skôr ani nezavrie neskôr, než má bežne, len prípadne skôr zavrie/neskôr
+  // otvorí, ak to OC Laugaricio v daný deň skráti). "Ak je Laugo otvorené,
+  // sme aj my — pokiaľ nenastavíš inak" (cez MANUAL_CLOSURES nižšie).
+  // Zdroj: https://oclaugaricio.sk/2026/12/18/vianocne-otvaracie-hodiny/
+  // (overené priamo na oclaugaricio.sk, 22. 12. 2026). Formát dátumu:
+  // "RRRR-MM-DD", časy v minútach od polnoci.
+  const SPECIAL_HOURS = [
+    { date: "2026-12-24", openMin: 9 * 60, closeMin: 12 * 60, label: "Skrátené hodiny (Štedrý deň)" },
+    { date: "2026-12-31", openMin: 9 * 60, closeMin: 15 * 60, label: "Skrátené hodiny (Silvester)" },
+  ];
+
+  // Dni, kedy má OC Laugaricio ÚPLNE zatvorené — NIE každý štátny sviatok
+  // platí, dopĺňať len tie, kedy je centrum reálne zatvorené (zdroj ako
+  // vyššie pri SPECIAL_HOURS, alebo potvrdiť priamo s vedením OC).
   // Formát dátumu: "RRRR-MM-DD".
   const HOLIDAY_CLOSURES = [
-    // { date: "2026-12-25", label: "1. sviatok vianočný" },
-    // { date: "2026-01-01", label: "Nový rok" },
+    { date: "2026-12-25", label: "1. sviatok vianočný" },
+    { date: "2026-12-26", label: "2. sviatok vianočný" },
+    { date: "2027-01-01", label: "Nový rok" },
   ];
 
   // Mimoriadne/neplánované zatvorenie (napr. dovolenka, choroba) — pridaj
@@ -1259,7 +1275,22 @@
       return { state: "closed", label: t.statusClosed, note: holiday.label };
     }
 
-    const { openMin, closeMin } = REGULAR_HOURS;
+    // Skrátené hodiny OC Laugaricio (viď SPECIAL_HOURS vyššie) sa aplikujú
+    // ako PRIESEČNÍK s vlastnými REGULAR_HOURS — zmenáreň preto v daný deň
+    // nikdy neotvorí skôr ani nezavrie neskôr, než má bežne, ale zavrie
+    // skôr/otvorí neskôr, ak to OC v ten deň skráti.
+    let { openMin, closeMin } = REGULAR_HOURS;
+    const special = SPECIAL_HOURS.find(s => s.date === dateStr);
+    if (special) {
+      openMin = Math.max(openMin, special.openMin);
+      closeMin = Math.min(closeMin, special.closeMin);
+    }
+    if (closeMin <= openMin) {
+      // Skrátené hodiny by sa prekryli s otváraním/zatváraním tak, že by
+      // neostal žiadny reálny otvorený čas — v praxi by sa to malo riešiť
+      // skôr cez HOLIDAY_CLOSURES (celý deň zatvorené), toto je len poistka.
+      return { state: "closed", label: t.statusClosed, note: special ? special.label : "" };
+    }
     if (minutesSinceMidnight < openMin) {
       return { state: "closed", label: t.statusClosed, note: t.opensAt(formatHM(openMin)) };
     }
