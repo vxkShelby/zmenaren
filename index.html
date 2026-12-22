@@ -493,6 +493,9 @@
     font-size: 0.8rem;
     color: var(--ink-soft);
   }
+  /* display: flex vyššie inak prebije atribút hidden a mimo sezóny by ostal
+     viditeľný prázdny rámček. */
+  .seasonal-tip[hidden] { display: none; }
   .seasonal-tip-icon { flex: 0 0 auto; font-size: 1rem; }
 
   .table-wrap {
@@ -731,7 +734,7 @@
     body { background: #fff; }
     .board { max-width: 100%; margin: 0; padding: 0; }
     .board-card { box-shadow: none; border: none; border-radius: 0; }
-    .board-toolbar, .board-toolbar-left, .calc, .why-us, .seasonal-tip, .mini-faq, .locate, .rates-freshness, .fetch-error-banner { display: none; }
+    .board-toolbar, .board-toolbar-left, .calc, .why-us, .seasonal-tip, .mini-faq, .locate, .rates-freshness { display: none; }
     .content-row { padding: 0 12px 12px; gap: 8px; }
     .table-wrap { flex-basis: 100%; }
     .side-column { gap: 6px; }
@@ -1067,6 +1070,7 @@
       parking: "P Parkovisko",
       loading: "Načítavam kurzy…",
       fetchError: "Nepodarilo sa načítať aktuálne kurzy — zobrazujú sa ukážkové dáta.",
+      fetchErrorStale: "Nepodarilo sa overiť najnovšie kurzy — zobrazené kurzy môžu byť mierne staršie.",
       updated: (date) => `Aktualizované: ${date}`,
       demoBadge: "ukážkové dáta",
       facebook: "Zmenáreň Trenčín na Facebooku",
@@ -1119,6 +1123,7 @@
       parking: "P Parking",
       loading: "Loading rates…",
       fetchError: "Couldn't load current rates — showing sample data.",
+      fetchErrorStale: "Couldn't refresh the latest rates — showing the last loaded rates, which may be slightly out of date.",
       updated: (date) => `Updated: ${date}`,
       demoBadge: "sample data",
       facebook: "Zmenáreň Trenčín on Facebook",
@@ -1171,6 +1176,7 @@
       parking: "P Parkplatz",
       loading: "Kurse werden geladen…",
       fetchError: "Aktuelle Kurse konnten nicht geladen werden — es werden Beispieldaten angezeigt.",
+      fetchErrorStale: "Die aktuellsten Kurse konnten nicht abgerufen werden — es werden die zuletzt geladenen Kurse angezeigt, die etwas veraltet sein können.",
       updated: (date) => `Aktualisiert: ${date}`,
       demoBadge: "Beispieldaten",
       facebook: "Zmenáreň Trenčín auf Facebook",
@@ -1317,6 +1323,16 @@
     if (Number.isNaN(num)) return "—";
     // 3 desatinné miesta — rovnaká presnosť, akú exportuje Monetka.
     return num.toLocaleString("sk-SK", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+  }
+
+  // Suma, ktorú zákazník sám zadal do kalkulačky — zámerne bez vynútených
+  // desatinných miest (na rozdiel od formatNumber, ktorá je pre kurzy): "100"
+  // by sa inak ukázalo ako "100,000", čo anglicky hovoriaci turista číta ako
+  // stotisíc.
+  function formatAmount(n) {
+    const num = Number(n);
+    if (Number.isNaN(num)) return "—";
+    return num.toLocaleString("sk-SK", { maximumFractionDigits: 3 });
   }
 
   // Hotovostné zaokrúhľovanie — 1- a 2-centové mince sa v eurozóne bežne
@@ -1540,11 +1556,11 @@
     let eur;
     if (mode === "buy") {
       eur = amount / rate.buy;
-      helper.textContent = t.helperBuy(formatNumber(amount), code);
+      helper.textContent = t.helperBuy(formatAmount(amount), code);
       rateDetail.textContent = `1 EUR = ${formatNumber(rate.buy)} ${code}`;
     } else {
       eur = amount / rate.sell;
-      helper.textContent = t.helperSell(formatNumber(amount), code);
+      helper.textContent = t.helperSell(formatAmount(amount), code);
       rateDetail.textContent = `1 EUR = ${formatNumber(rate.sell)} ${code}`;
     }
     output.textContent = roundToCash(eur).toLocaleString("sk-SK", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -1635,7 +1651,7 @@
       document.getElementById("last-updated").textContent = t.loading;
       document.getElementById("rates-updated-top").textContent = t.loading;
     }
-    document.getElementById("fetch-error-text").textContent = t.fetchError;
+    document.getElementById("fetch-error-text").textContent = lastIsDemo ? t.fetchError : t.fetchErrorStale;
     document.getElementById("fetch-error-banner").hidden = !lastFetchFailed;
     renderStatus();
     updateCalculator();
@@ -1722,7 +1738,7 @@
       // na stránke.
       const url = `https://docs.google.com/spreadsheets/d/${CONFIG.SHEET_ID}/gviz/tq?tqx=out:json;reqId:${Date.now()}&sheet=${encodeURIComponent(CONFIG.SHEET_NAME)}`;
       // Timeout, aby stránka pri zaseknutej mall WiFi nečakala na fetch donekonečna,
-      // ale rýchlo prepla na záložné (demo) dáta.
+      // ale rýchlo ukázala upozornenie (a pri prvom načítaní záložné demo dáta).
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 8000);
       const res = await fetch(url, { cache: "no-store", signal: controller.signal });
@@ -1785,9 +1801,16 @@
     } catch (err) {
       console.error("Nepodarilo sa načítať kurzy z Google Sheetu:", err);
       lastFetchFailed = true;
-      document.getElementById("fetch-error-text").textContent = I18N[currentLang].fetchError;
+      // Ukážkové dáta len vtedy, keď ešte nie je čo zobraziť (úplne prvé
+      // načítanie). Ak už sú na obrazovke reálne kurzy, ostanú tam aj so
+      // svojím skutočným časom — jeden výpadok WiFi ich nesmie nahradiť
+      // vymyslenými číslami. lastIsDemo (nastavené vyššie v renderRates) sa
+      // tu vyhodnocuje AŽ PO tomto prípadnom prekreslení, nech banner dostane
+      // správny text — "ukážkové dáta" len pri skutočnom páde na demo, inak
+      // text o (mierne) neaktuálnych, ale reálnych kurzoch.
+      if (latestRates.length === 0) renderRates(DEMO_RATES, true);
+      document.getElementById("fetch-error-text").textContent = lastIsDemo ? I18N[currentLang].fetchError : I18N[currentLang].fetchErrorStale;
       document.getElementById("fetch-error-banner").hidden = false;
-      renderRates(DEMO_RATES, true);
     }
   }
 
